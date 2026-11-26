@@ -17,7 +17,7 @@ st.title("🎯 Matriz Comercial Interactiva")
 # ==========================================
 @st.cache_data
 def cargar_datos():
-    carpeta_datos = Path(r"D:\ProyectoAnalisisElectrico\PotencialesClientes")
+    carpeta_datos = Path(r"E:\ProyectoAnalisisElectrico\PotencialesClientes")
     df = pd.read_parquet(carpeta_datos / "2505_2604_clustered_porcentual_actives_processed.parquet")
     return df
 
@@ -348,7 +348,7 @@ if evento_click and len(evento_click.selection.points) > 0:
     
     @st.cache_data
     def cargar_mes_especifico(mes_str, clave_buscar, zona_buscar):
-        ruta = Path(rf"D:\ProyectoAnalisisElectrico\DiaPromedio\Mensuales\{mes_str}\{mes_str}_mean_month.parquet")
+        ruta = Path(rf"E:\ProyectoAnalisisElectrico\DiaPromedio\Mensuales\{mes_str}\{mes_str}_mean_month.parquet")
         if ruta.exists():
             try:
                 df_m = pd.read_parquet(
@@ -361,7 +361,7 @@ if evento_click and len(evento_click.selection.points) > 0:
                 return pd.DataFrame()
         return pd.DataFrame()
 
-    ruta_base = Path(r"D:\ProyectoAnalisisElectrico\DiaPromedio\Mensuales")
+    ruta_base = Path(r"E:\ProyectoAnalisisElectrico\DiaPromedio\Mensuales")
     if ruta_base.exists():
         meses_historial = sorted([d.name for d in ruta_base.iterdir() if d.is_dir()])
     else:
@@ -455,7 +455,7 @@ if evento_click and len(evento_click.selection.points) > 0:
 
     @st.cache_data
     def cargar_medidas_horarias(mes_str, clave_buscar, zona_buscar):
-        ruta = Path(rf"D:\ProyectoAnalisisElectrico\MedidasValorizadas\{mes_str}\{mes_str}_medidas_horarias.parquet")
+        ruta = Path(rf"E:\ProyectoAnalisisElectrico\MedidasValorizadas\{mes_str}\{mes_str}_medidas_horarias.parquet")
         if ruta.exists():
             try:
                 # Cargamos SOLO 4 columnas para optimizar memoria
@@ -470,7 +470,7 @@ if evento_click and len(evento_click.selection.points) > 0:
                 return pd.DataFrame()
         return pd.DataFrame()
 
-    ruta_base_valorizadas = Path(r"D:\ProyectoAnalisisElectrico\MedidasValorizadas")
+    ruta_base_valorizadas = Path(r"E:\ProyectoAnalisisElectrico\MedidasValorizadas")
     
     if ruta_base_valorizadas.exists():
         meses_valorizadas = sorted([d.name for d in ruta_base_valorizadas.iterdir() if d.is_dir()])

@@ -183,14 +183,6 @@ def cluster_por_macrozonaV2(
 
     df = df.copy()
     
-    # 2. LA NUEVA LLAVE MAESTRA: Fierro + Dueño + Ubicación + Zona
-    df["clave_unica"] = (
-        df["clave"].astype(str) + "_" + 
-        df["RUT_CLIENTE"].astype(str) + "_" + 
-        df["REGION_CLIENTE"].astype(str) + "_"+
-        df["Zona"].astype(str)
-    )
-
     lista_centroides = []
     lista_datos_clusterizados = []
 
