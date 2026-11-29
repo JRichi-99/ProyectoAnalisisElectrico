@@ -98,10 +98,6 @@ def cluster_por_macrozonaV2(
         inercia se calcula igual; la tabla guarda el K del codo (``k_codo``) y el
         usado (``k_elegido``), y ``k_fijado`` indica si se fijó a mano.
 
-    El DataFrame etiquetado incluye ``dtw_dist_medoide``: distancia DTW de cada
-    perfil al medoide de su grupo (repetida en sus 24 horas). Contando un valor
-    por perfil, su suma por macrozona es igual a ``dtw_inertia``.
-
     La función se detiene (ValueError) si algún perfil quedaría fuera o con
     horas rellenadas: macrozona vacía, valores vacíos, perfil en más de una
     macrozona, horas repetidas o faltantes, o macrozona con menos de 3 perfiles.
