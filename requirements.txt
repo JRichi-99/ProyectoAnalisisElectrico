@@ -1,0 +1,24 @@
+# Proyecto Análisis Eléctrico (CupraTherm)
+# Probado con Python 3.13.
+#
+# Instalación, desde la raíz del repositorio:
+#   pip install -r requirements.txt
+#   pip install -e .        (instala src/ como paquete; lo necesita ClusterProfiles)
+
+# Datos
+pandas>=2.2             # las corridas finales se hicieron con pandas 3 (texto con dtype "str")
+numpy>=1.26
+pyarrow>=15             # lectura y escritura de parquet
+openpyxl>=3.1           # lectura de los xlsx de ventas y exportación a Excel
+
+# Agrupación (paso 6)
+kneed>=0.8              # método del codo
+numba>=0.59             # acelera la distancia DTW; opcional, pero sin él la agrupación es mucho más lenta
+
+# Gráficos
+matplotlib>=3.8
+seaborn>=0.13           # solo PlotClusters
+
+# App interactiva (src/data_plot/app.py)
+plotly>=5.18
+streamlit>=1.30         # desde 1.46 usa width="stretch"; la app se adapta a versiones anteriores
