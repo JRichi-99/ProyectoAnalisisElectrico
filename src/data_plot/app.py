@@ -1,17 +1,20 @@
 """Matriz comercial de módulos térmicos (ventana de mínimo costo).
 
+Dos escenarios de temperatura del proceso: intermedia (INT) y máxima (MAX). El tamaño del módulo depende de la temperatura
+de cada cliente, así que para comparar clientes se usan MWh y MW y no el número de módulos.
+
 Cada burbuja es un RUT × región: ahí se cuentan el calor, la demanda factible y la comparación económica.
 Al seleccionar uno se elige uno de sus perfiles (clave × RUT × región × zona) para ver su día promedio,
 la holgura, la ventana de carga, el costo marginal por hora y el grupo de forma al que pertenece.
 
 Entradas (salidas de los pasos 6 y 7):
-- PotencialesClientes/2505_2604_baterias/: _rut_region, _perfiles, _establecimientos, _parametros.json
-- PotencialesClientes/2505_2604_clustered_porcentual_actives.parquet (paso 6, una fila por perfil y hora)
-- PotencialesClientes/2505_2604_centroids_porcentual_actives.parquet (medoides del paso 6)
+- PotencialesClientes/<inicio>_<fin>_baterias_INT/ y ..._MAX/: _rut_region, _perfiles, _establecimientos, _parametros.json
+- PotencialesClientes/<inicio>_<fin>_clustered_porcentual_actives.parquet (paso 6, una fila por perfil y hora)
+- PotencialesClientes/<inicio>_<fin>_centroids_porcentual_actives.parquet (medoides del paso 6)
 - DiaPromedio/Mensuales y MedidasValorizadas (historial del perfil, se lee solo para el perfil elegido)
 
-Uso: streamlit run src/DataPlot/app.py
-La carpeta raíz se cambia en RAIZ o con la variable de entorno CUPRATHERM_RAIZ (por ejemplo D:\\ProyectoAnalisisElectrico).
+Uso: streamlit run src/data_plot/app.py
+El período se cambia en INICIO y FIN. La carpeta raíz se cambia en RAIZ o con la variable de entorno CUPRATHERM_RAIZ (por ejemplo D:\\ProyectoAnalisisElectrico).
 """
 import json
 import os
@@ -28,15 +31,16 @@ from plotly.subplots import make_subplots
 # ==========================================
 # 0. CONFIGURACIÓN
 # ==========================================
+INICIO, FIN = "2501", "2512"      # primer y último mes del período (AAMM)
+PERIODO = f"{INICIO}_{FIN}"
 RAIZ = Path(os.environ.get("CUPRATHERM_RAIZ", r"E:\ProyectoAnalisisElectrico"))
 CARPETA = RAIZ / "PotencialesClientes"
-PREFIJO_BAT = "2505_2604_baterias"
-CARPETA_BAT = CARPETA / PREFIJO_BAT
-RUTA_ETIQUETADO = CARPETA / "2505_2604_clustered_porcentual_actives.parquet"
-RUTA_MEDOIDES = CARPETA / "2505_2604_centroids_porcentual_actives.parquet"
+ESCENARIOS = {"INT": "Temperatura intermedia", "MAX": "Temperatura máxima"}
+RUTA_ETIQUETADO = CARPETA / f"{PERIODO}_clustered_porcentual_actives.parquet"
+RUTA_MEDOIDES = CARPETA / f"{PERIODO}_centroids_porcentual_actives.parquet"
 RUTA_MENSUALES = RAIZ / "DiaPromedio" / "Mensuales"
 RUTA_HORARIAS = RAIZ / "MedidasValorizadas"
-MESES_DEFECTO = ["2505", "2506", "2507", "2508", "2509", "2510", "2511", "2512", "2601", "2602", "2603", "2604"]
+MESES_PERIODO = [m.strftime("%y%m") for m in pd.period_range(f"20{INICIO[:2]}-{INICIO[2:]}", f"20{FIN[:2]}-{FIN[2:]}", freq="M")]
 
 S = "mincosto"   # solo la ventana de mínimo costo
 LLAVE = ["RUT_CLIENTE", "REGION_CLIENTE"]
@@ -93,26 +97,30 @@ def segmentos_ventana(hora_inicio, horas):
 # ==========================================
 # 1. CARGA DE DATOS
 # ==========================================
+def ruta_bat(esc, tabla):
+    prefijo = f"{PERIODO}_baterias_{esc}"
+    return CARPETA / prefijo / f"{prefijo}_{tabla}"
+
+
 @st.cache_data
-def cargar_base():
-    faltan = [p for p in [CARPETA_BAT / f"{PREFIJO_BAT}_rut_region.parquet", CARPETA_BAT / f"{PREFIJO_BAT}_perfiles.parquet",
-                          RUTA_ETIQUETADO, RUTA_MEDOIDES] if not p.exists()]
-    if faltan:
-        return None, None, None, None, None, None, faltan
-
-    rr = pd.read_parquet(CARPETA_BAT / f"{PREFIJO_BAT}_rut_region.parquet")
-    pv = pd.read_parquet(CARPETA_BAT / f"{PREFIJO_BAT}_perfiles.parquet")
-    ruta_est = CARPETA_BAT / f"{PREFIJO_BAT}_establecimientos.parquet"
-    est = pd.read_parquet(ruta_est) if ruta_est.exists() else pd.DataFrame()
-    ruta_par = CARPETA_BAT / f"{PREFIJO_BAT}_parametros.json"
-    par = json.loads(ruta_par.read_text(encoding="utf-8")) if ruta_par.exists() else {}
-
+def cargar_horas():
+    """Día promedio de cada perfil y medoides del paso 6. No dependen del escenario."""
     horas = leer_parquet(RUTA_ETIQUETADO, ["clave_unica", "clave", "Zona", "Hora", "medida_mean", "medida_std", CMG,
                                           "medida_mean_porcentual", "nombre_barra", "tension", "periodos_log",
                                           "MACROZONA", "id_cluster"])
     horas["Hora"] = pd.to_numeric(horas["Hora"]).astype(int)
     med = pd.read_parquet(RUTA_MEDOIDES)
     med["Hora"] = pd.to_numeric(med["Hora"]).astype(int)
+    return horas, med
+
+
+@st.cache_data
+def cargar_base(esc):
+    """Salidas de AnalyzeBatteryMarket del escenario."""
+    rr = pd.read_parquet(ruta_bat(esc, "rut_region.parquet"))
+    pv = pd.read_parquet(ruta_bat(esc, "perfiles.parquet"))
+    est = pd.read_parquet(ruta_bat(esc, "establecimientos.parquet"))
+    par = json.loads(ruta_bat(esc, "parametros.json").read_text(encoding="utf-8"))
 
     # --- RUT × región ---
     rr["rr_id"] = rr["RUT_CLIENTE"].astype(str) + " | " + rr["REGION_CLIENTE"].astype(str)
@@ -124,34 +132,46 @@ def cargar_base():
         sectores=("sector_analisis", lambda s: ", ".join(dict.fromkeys(s.dropna().astype(str)))),
         n_sectores=("sector_analisis", "nunique"),
     )
-    rr = rr.merge(por_rr, left_on="rr_id", right_index=True, how="left")
+    rr = rr.drop(columns=["sector_analisis"]).merge(por_rr, left_on="rr_id", right_index=True, how="left")
     rr["calor_GWh"] = rr["calor_MWh"] / 1000
     rr["calor_cubierto_GWh"] = rr[f"calor_cubierto_MWh_{S}"] / 1000
     rr["pct_calor_cubierto"] = 100 * rr[f"calor_cubierto_MWh_{S}"] / rr["calor_MWh"].where(rr["calor_MWh"] > 0)
+    rr["calor_cubrible_GWh"] = rr["calor_cubrible_MWh"] / 1000
+    rr["pct_cubrible_cubierto"] = 100 * rr[f"calor_cubierto_MWh_{S}"] / rr["calor_cubrible_MWh"].where(rr["calor_cubrible_MWh"] > 0)
     rr["ahorro_adoptable_MUSD"] = rr[f"ahorro_adoptable_usd_anio_{S}"] / 1e6
     rr["ahorro_MUSD"] = rr[f"ahorro_usd_anio_{S}"] / 1e6
     rr["competitivo"] = np.where(rr[f"competitiva_{S}"], "Competitivo", "No competitivo")
     rr["etiqueta"] = rr["cliente"].fillna("(sin nombre)") + " — " + rr["RUT_CLIENTE"].astype(str) + " — " + rr["REGION_CLIENTE"].astype(str)
-    return rr, pv, est, par, horas, med, []
+    return rr, pv, est, par
 
-
-rr, pv, est, par, horas, med, faltan = cargar_base()
 
 st.title("Matriz comercial de módulos térmicos")
+faltan = [p for p in [RUTA_ETIQUETADO, RUTA_MEDOIDES] + [ruta_bat(e, t) for e in ESCENARIOS for t in (
+    "rut_region.parquet", "perfiles.parquet", "establecimientos.parquet", "parametros.json")] if not p.exists()]
 if faltan:
     st.error("No se encontraron estos archivos:\n\n" + "\n".join(f"- `{p}`" for p in faltan)
-             + "\n\nRevisa `RAIZ` al inicio de app.py o la variable de entorno `CUPRATHERM_RAIZ`.")
+             + "\n\nRevisa `RAIZ`, `INICIO` y `FIN` al inicio de app.py, o la variable de entorno `CUPRATHERM_RAIZ`.")
     st.stop()
 
-HORAS_VENTANA = int(par.get("horas_ventana", 8))
-MWHT_MODULO = float(par.get("mwht_modulo", 2.0))
-st.caption(f"Ventana de carga de **mínimo costo** ({HORAS_VENTANA} horas consecutivas). Módulos de {num(MWHT_MODULO, 0)} MWh térmicos. "
-           "Costo de carga = solo costo marginal (sin cargos de transmisión, distribución ni potencia); "
-           "el ahorro no descuenta la inversión en módulos.")
+ESC = st.radio("Escenario: temperatura del proceso de cada cliente", list(ESCENARIOS), format_func=lambda e: f"{ESCENARIOS[e]} ({e})",
+               horizontal=True, key="escenario")
+horas, med = cargar_horas()
+rr, pv, est, par = cargar_base(ESC)
+
+HORAS_VENTANA = int(par["horas_ventana"])
+MODULO = par["modulo"]
+T_MIN = MODULO["T_min_proceso_C"]
+st.caption(f"Período {INICIO}–{FIN}. Carga a potencia constante en la ventana de **mínimo costo** ({HORAS_VENTANA} horas seguidas). "
+           f"La capacidad del módulo depende de la temperatura de cada cliente (carga hasta {num(MODULO['T_max_carga_C'], 0)} °C): "
+           "para comparar clientes, usa MWh y no el número de módulos. "
+           "Costo de carga = solo costo marginal (sin cargos de transmisión, distribución ni potencia) y el ahorro no descuenta la "
+           "inversión en módulos: léelos como un máximo.")
 
 # ==========================================
 # 2. FILTROS
 # ==========================================
+EJES_Y = {"% del calor total cubierto": "pct_calor_cubierto", "% del calor cubrible cubierto": "pct_cubrible_cubierto",
+          "Capacidad factible [MWh]": f"MWh_factibles_{S}"}
 c1, c2, c5 = st.columns(3)
 with c1:
     mz_sel = st.multiselect("Macrozonas", [m for m in ORDEN_MZ if m in set(rr["MACROZONA"])],
@@ -162,7 +182,7 @@ with c2:
     ind_sel = st.multiselect("Industrias (vacío = todas)", sorted(pv["sector_analisis"].dropna().astype(str).unique()),
                              default=[], placeholder="Todas las industrias")
 with c5:
-    # Grupo de forma del paso 6. Un RUT × región puede tener perfiles en varios grupos (93 de 354 en la corrida real):
+    # Grupo de forma del paso 6. Un RUT × región puede tener perfiles en varios grupos (82 de 388 en 2501–2512):
     # entra si alguno de sus perfiles está en uno de los grupos elegidos.
     grupos_disp = (pv[pv["MACROZONA"].isin(mz_sel)].drop_duplicates("grupo")
                    .assign(_mz=lambda x: x["MACROZONA"].map({m: i for i, m in enumerate(ORDEN_MZ)}))
@@ -170,7 +190,7 @@ with c5:
     grp_sel = st.multiselect("Grupos de forma (vacío = todos)", grupos_disp, default=[], placeholder="Todos los grupos")
 c3, c4 = st.columns(2)
 with c3:
-    eje_y = st.radio("Eje vertical", ["% del calor cubierto", "Módulos factibles"], horizontal=True)
+    eje_y = st.radio("Eje vertical", list(EJES_Y), horizontal=True)
 with c4:
     solo_comp = st.checkbox("Solo competitivos (margen > 0)", value=False)
 
@@ -189,12 +209,14 @@ if solo_comp:
     graf = graf[graf[f"competitiva_{S}"]]
 sin_demanda = base[base[f"demanda_factible_{S}"] <= 0]
 
-k1, k2, k3, k4, k5 = st.columns(5)
+k1, k2, k3, k4, k5, k6 = st.columns(6)
 k1.metric("RUT × región en el gráfico", f"{len(graf)}", help=f"{len(sin_demanda)} RUT × región de estas macrozonas no tienen demanda factible y no se grafican.")
 k2.metric("Competitivos", f"{int(graf[f'competitiva_{S}'].sum())}")
-k3.metric("Módulos factibles", num(graf[f"demanda_factible_{S}"].sum(), 0))
-k4.metric("Calor cubierto", f"{num(graf['calor_cubierto_GWh'].sum())} GWh")
-k5.metric("Ahorro adoptable", f"{num(graf['ahorro_adoptable_MUSD'].sum(), 2)} MUSD/año")
+k3.metric("Capacidad factible", f"{num(graf[f'MWh_factibles_{S}'].sum())} MWh",
+          help=f"{num(graf[f'demanda_factible_{S}'].sum(), 0)} módulos de distinto tamaño.")
+k4.metric("Potencia de carga", f"{num(graf[f'MW_factibles_{S}'].sum())} MW")
+k5.metric("Calor cubierto", f"{num(graf['calor_cubierto_GWh'].sum())} GWh")
+k6.metric("Ahorro adoptable [MUSD/año]", num(graf["ahorro_adoptable_MUSD"].sum(), 2))
 
 # ==========================================
 # 3. GRÁFICO PRINCIPAL: UNA BURBUJA POR RUT × REGIÓN
@@ -203,7 +225,7 @@ if graf.empty:
     st.warning("No hay RUT × región con demanda factible en la selección.")
     evento = None
 else:
-    col_y = "pct_calor_cubierto" if eje_y == "% del calor cubierto" else f"demanda_factible_{S}"
+    col_y = EJES_Y[eje_y]
     # Tamaño = ahorro adoptable; los no competitivos (ahorro 0) se dibujan con un tamaño mínimo para que se vean
     tope = graf["ahorro_adoptable_MUSD"].max()
     graf["tamano"] = graf["ahorro_adoptable_MUSD"].clip(lower=max(tope, 1e-9) * 0.015)
@@ -216,18 +238,21 @@ else:
             "RUT_CLIENTE": True, "REGION_CLIENTE": True, "MACROZONA": False, "tamano": False,
             "perfiles": True, "grupos": True, "sectores": True,
             f"margen_usd_mwht_{S}": ":.1f", "costo_combustible_usd_mwht": ":.1f", f"costo_carga_usd_mwht_{S}": ":.1f",
-            col_y: ":.1f", f"modulos_requeridos": True, f"modulos_cargables_{S}": True, f"demanda_factible_{S}": True,
-            f"limitante_{S}": True, "calor_GWh": ":.1f", "ahorro_adoptable_MUSD": ":.2f",
+            "pct_calor_cubierto": ":.1f", "pct_cubrible_cubierto": ":.1f", "MWh_requeridos": ":.1f", f"MWh_cargables_{S}": ":.1f",
+            f"MWh_factibles_{S}": ":.1f", f"demanda_factible_{S}": True, "mwht_modulo": ":.2f", "T_carga_C": ":.0f",
+            f"limitante_{S}": True, "calor_GWh": ":.1f", "calor_cubrible_GWh": ":.1f", "ahorro_adoptable_MUSD": ":.2f",
         },
         labels={
-            f"margen_usd_mwht_{S}": "Margen [USD/MWh térmico]", "pct_calor_cubierto": "% del calor cubierto",
+            f"margen_usd_mwht_{S}": "Margen [USD/MWh térmico]", "pct_calor_cubierto": "% del calor total cubierto",
+            "pct_cubrible_cubierto": "% del calor cubrible cubierto", "MWh_requeridos": "Requeridos [MWh]",
+            f"MWh_cargables_{S}": "Cargables [MWh]", f"MWh_factibles_{S}": "Factibles [MWh]", "mwht_modulo": "Módulo [MWh]",
+            "T_carga_C": "Temperatura de carga [°C]", "calor_cubrible_GWh": "Calor cubrible [GWh/año]",
             f"demanda_factible_{S}": "Módulos factibles", "costo_combustible_usd_mwht": "Costo combustible [USD/MWh t]",
-            f"costo_carga_usd_mwht_{S}": "Costo carga [USD/MWh t]", "modulos_requeridos": "Módulos requeridos",
-            f"modulos_cargables_{S}": "Módulos cargables", f"limitante_{S}": "Limita", "calor_GWh": "Calor [GWh/año]",
+            f"costo_carga_usd_mwht_{S}": "Costo carga [USD/MWh t]", f"limitante_{S}": "Limita", "calor_GWh": "Calor [GWh/año]",
             "ahorro_adoptable_MUSD": "Ahorro adoptable [MUSD/año]", "RUT_CLIENTE": "RUT", "REGION_CLIENTE": "Región",
             "perfiles": "Perfiles", "grupos": "Grupos", "sectores": "Sector", "MACROZONA": "Macrozona",
         },
-        log_y=(col_y != "pct_calor_cubierto"),
+        log_y=(col_y == f"MWh_factibles_{S}"),
     )
     fig.update_traces(marker=dict(line=dict(width=0.6, color="white"), opacity=0.8))
     fig.add_vline(x=0, line_dash="dot", line_color="#7F8C8D",
@@ -241,14 +266,14 @@ else:
         legend_title_text="Macrozona",
     )
     st.caption("Tamaño de la burbuja = ahorro adoptable [USD/año]. Haz clic en una burbuja para ver su detalle.")
-    evento = st.plotly_chart(fig, **ANCHO, on_select="rerun", selection_mode="points", key="matriz")
+    evento = st.plotly_chart(fig, **ANCHO, on_select="rerun", selection_mode="points", key=f"matriz_{ESC}")
 
 # El clic queda guardado en el gráfico entre recargas: solo se aplica cuando cambia,
 # para no pisar lo que se elija después en el buscador
 if evento is not None and evento.selection and len(evento.selection.points) > 0:
     clic = evento.selection.points[0]["customdata"][0]
-    if clic != st.session_state.get("ultimo_clic"):
-        st.session_state["ultimo_clic"] = clic
+    if (ESC, clic) != st.session_state.get("ultimo_clic"):
+        st.session_state["ultimo_clic"] = (ESC, clic)
         st.session_state["rr_sel"] = clic
 
 # ==========================================
@@ -270,18 +295,33 @@ st.markdown(f"## {g['cliente']}")
 st.caption(f"RUT `{g['RUT_CLIENTE']}` · Región {g['REGION_CLIENTE']} · Macrozona {g['MACROZONA']} · "
            f"{int(g['perfiles'])} perfiles · grupos {g['grupos']} · {g['sectores']}")
 
+limita = str(g[f"limitante_{S}"])
+con_modulo = pd.notna(g["mwht_modulo"])
 m = st.columns(5)
 m[0].metric("Calor anual", f"{num(g['calor_GWh'])} GWh")
-m[1].metric("Módulos requeridos", num(g["modulos_requeridos"], 0))
-m[2].metric("Módulos cargables", num(g[f"modulos_cargables_{S}"], 0))
-m[3].metric("Demanda factible", f"{num(g[f'demanda_factible_{S}'], 0)} módulos", help=f"Limita: {g[f'limitante_{S}']}")
-m[4].metric("Calor cubierto", f"{num(g['pct_calor_cubierto'])} %", help=f"{num(g['calor_cubierto_GWh'])} GWh/año")
+m[1].metric("Calor cubrible", f"{num(g['calor_cubrible_GWh'])} GWh",
+            help=f"Calor entre {num(T_MIN, 0)} °C y la temperatura servida: lo único que el módulo puede reemplazar.")
+m[2].metric("Calor cubierto", f"{num(g['calor_cubierto_GWh'])} GWh",
+            help=f"{num(g['pct_calor_cubierto'])} % del calor total y {num(g['pct_cubrible_cubierto'])} % del cubrible.")
+m[3].metric("Temperatura de carga", f"{num(g['T_carga_C'], 0)} °C" if con_modulo else "–",
+            help=f"Proceso {num(g['T_proceso_C'], 0)} °C; sirve calor hasta {num(g['T_servida_C'], 0)} °C.")
+m[4].metric("Módulo del cliente", f"{num(g['mwht_modulo'], 2)} MWh" if con_modulo else "–",
+            help=f"Potencia de carga {num(g['kw_modulo'], 0)} kW.")
 m = st.columns(5)
+for col, nombre, n_mod, mwh in [(m[0], "Requeridos", "modulos_requeridos", "MWh_requeridos"),
+                                (m[1], "Cargables", f"modulos_cargables_{S}", f"MWh_cargables_{S}"),
+                                (m[2], "Factibles", f"demanda_factible_{S}", f"MWh_factibles_{S}")]:
+    col.metric(nombre, f"{num(g[mwh])} MWh", help=f"{num(g[n_mod], 0)} módulos")
+m[3].metric("Potencia de carga factible", f"{num(g[f'MW_factibles_{S}'], 2)} MW")
+m[4].metric("Qué limita", limita)
+m = st.columns(4)
 m[0].metric("Costo combustible", f"{num(g['costo_combustible_usd_mwht'])} USD/MWh t")
 m[1].metric("Costo de carga", f"{num(g[f'costo_carga_usd_mwht_{S}'])} USD/MWh t")
 m[2].metric("Margen", f"{num(g[f'margen_usd_mwht_{S}'])} USD/MWh t")
 m[3].metric("Ahorro adoptable", f"{num(g['ahorro_adoptable_MUSD'], 2)} MUSD/año")
-m[4].metric("Qué limita", str(g[f"limitante_{S}"]))
+st.caption(f"Calor del cliente [GWh/año]: {num(g['calor_bajo_minimo_MWh'] / 1000)} bajo {num(T_MIN, 0)} °C, "
+           f"{num(g['calor_cubrible_GWh'])} cubrible, {num(g['calor_sobre_T_servida_MWh'] / 1000)} sobre la temperatura servida"
+           + (f" y {num(g['calor_sin_temperatura_MWh'] / 1000)} sin temperatura conocida" if g["calor_sin_temperatura_MWh"] > 0 else "") + ".")
 
 if not est.empty:
     e = est[(est["RUT_CLIENTE"] == g["RUT_CLIENTE"]) & (est["REGION_CLIENTE"] == g["REGION_CLIENTE"])]
@@ -311,23 +351,26 @@ p = p.sort_values(["sin_cap", f"costo_usd_mwht_{S}", f"modulos_{S}"], ascending=
 st.caption("Ordenados por costo de carga (USD/MWh térmico), de menor a mayor; los perfiles sin capacidad van al final.")
 st.dataframe(
     p[["clave", "grupo", "sector_analisis", "energia_abs_MWh", "potencia_max_kw", "capacidad_carga",
-       f"modulos_{S}", f"ventana_{S}", f"costo_usd_mwht_{S}"]]
+       f"modulos_{S}", f"MWh_{S}", f"MW_{S}", f"ventana_{S}", f"costo_usd_mwht_{S}"]]
     .assign(energia_abs_MWh=lambda x: x["energia_abs_MWh"] / 1000)
     .rename(columns={"clave": "Clave", "grupo": "Grupo", "sector_analisis": "Sector", "energia_abs_MWh": "Energía [GWh]",
                      "potencia_max_kw": "Empalme [kW]", "capacidad_carga": "Capacidad de carga",
-                     f"modulos_{S}": "Módulos", f"ventana_{S}": "Ventana", f"costo_usd_mwht_{S}": "Costo carga [USD/MWh t]"}),
+                     f"modulos_{S}": "Módulos", f"MWh_{S}": "Cargables [MWh]", f"MW_{S}": "Cargables [MW]",
+                     f"ventana_{S}": "Ventana", f"costo_usd_mwht_{S}": "Costo carga [USD/MWh t]"}),
     hide_index=True, **ANCHO,
     column_config={"Energía [GWh]": st.column_config.NumberColumn(format="%.1f"),
                    "Empalme [kW]": st.column_config.NumberColumn(format="%.0f"),
                    "Capacidad de carga": st.column_config.NumberColumn(format="%.2f"),
+                   "Cargables [MWh]": st.column_config.NumberColumn(format="%.1f"),
+                   "Cargables [MW]": st.column_config.NumberColumn(format="%.2f"),
                    "Costo carga [USD/MWh t]": st.column_config.NumberColumn(format="%.1f")},
 )
 
 
 def etiqueta_perfil(r):
     if r[f"modulos_{S}"] <= 0:
-        return f"{r['clave']} · {r['grupo']} · sin capacidad"
-    return (f"{r['clave']} · {r['grupo']} · {int(r[f'modulos_{S}'])} módulos · "
+        return f"{r['clave']} · {r['grupo']} · {str(r[f'ventana_{S}']).lower()}"      # sin capacidad o sin calor cubrible
+    return (f"{r['clave']} · {r['grupo']} · {int(r[f'modulos_{S}'])} módulo{'s' if r[f'modulos_{S}'] > 1 else ''} · "
             f"{num(r[f'costo_usd_mwht_{S}'])} USD/MWh t · {r[f'ventana_{S}']}")
 
 
@@ -381,10 +424,13 @@ with col_a:
     st.plotly_chart(fig_p, **ANCHO)
     if tiene_ventana:
         st.caption(f"Franja amarilla: ventana de mínimo costo {fp[f'ventana_{S}']} ({fp[f'bloque_{S}']}). "
-                   f"Holgura en la ventana {num(fp[f'holgura_kwh_{S}'], 0)} kWh → {int(fp[f'modulos_{S}'])} módulos; "
-                   f"costo marginal ponderado {num(fp[f'cmg_pond_clp_kwh_{S}'])} CLP/kWh = "
+                   f"Holgura de la hora más ajustada: {num(fp[f'holgura_min_kw_{S}'], 0)} kW ÷ {num(fp['kw_modulo'], 0)} kW por módulo "
+                   f"→ {int(fp[f'modulos_{S}'])} módulo{'s' if fp[f'modulos_{S}'] > 1 else ''} ({num(fp[f'MWh_{S}'])} MWh). "
+                   f"Costo marginal promedio de la ventana {num(fp[f'cmg_clp_kwh_{S}'])} CLP/kWh = "
                    f"{num(fp[f'costo_usd_mwht_{S}'])} USD/MWh térmico. "
                    f"Barra {h['nombre_barra'].iloc[0] if 'nombre_barra' in h and len(h) else '–'}.")
+    elif pd.isna(fp["kw_modulo"]):
+        st.caption(f"Este cliente no tiene calor sobre {num(T_MIN, 0)} °C que el módulo pueda cubrir: no se calcula ventana.")
     else:
         st.caption("Este perfil no tiene holgura suficiente para cargar un módulo en ninguna ventana.")
 
@@ -438,7 +484,7 @@ if "periodos_log" in h and len(h) and pd.notna(h["periodos_log"].iloc[0]):
 
 
 def meses_disponibles(ruta):
-    meses = sorted(d.name for d in ruta.iterdir() if d.is_dir()) if ruta.exists() else MESES_DEFECTO
+    meses = [m for m in MESES_PERIODO if (ruta / m).is_dir()]
     del_perfil = [mm for mm in meses if mm in periodos]
     return del_perfil if del_perfil else meses
 
@@ -493,8 +539,14 @@ if datos:
                           vertical_spacing=0.12 if nfil > 1 else 0, horizontal_spacing=0.03)
     def serie_mes(dm):
         y = pd.to_numeric(dm["medida_mean_porcentual"], errors="coerce")
-        sd = pd.to_numeric(dm["medida_std_porcentual"], errors="coerce").fillna(0).abs() if "medida_std_porcentual" in dm else 0 * y
+        # medida_std_porcentual es el coeficiente de variación de la hora (desviación / media): se lleva a la escala de y
+        cv = pd.to_numeric(dm["medida_std_porcentual"], errors="coerce").fillna(0).abs() if "medida_std_porcentual" in dm else 0
+        sd = y * cv
         return y, sd
+
+    # Tope común del eje: con ejes compartidos Plotly no siempre lo ajusta solo
+    tope_y = max(float((y + sd).max()) for y, sd in (serie_mes(dm) for _, dm in datos))
+    tope_y = 1.05 * tope_y if tope_y > 0 else 0.1          # todo en cero (o sin dato): rango fijo
 
     for i, (mm, dm) in enumerate(datos):
         r, c = i // ncol + 1, i % ncol + 1
@@ -510,9 +562,9 @@ if datos:
     fig_m.update_layout(height=max(300, nfil * 220), plot_bgcolor="white", margin=dict(t=40, b=20, l=20, r=20),
                         separators=",.")
     fig_m.update_xaxes(showgrid=False, tickmode="linear", dtick=6, range=[-0.5, 23.5])
-    fig_m.update_yaxes(showgrid=False, tickformat=".0%")
+    fig_m.update_yaxes(showgrid=False, tickformat=".0%", range=[0, tope_y])
     st.plotly_chart(fig_m, **ANCHO)
-    st.caption("Cada hora como parte de la energía del día. "
+    st.caption("Cada hora como parte de la energía del día; banda: ± 1 desviación estándar entre días. "
                + (f"Meses del perfil: {len(datos)}." if periodos else "No se encontró la lista de meses del perfil; se muestran todos los meses de la clave."))
 else:
     st.info("No se encontró el día promedio mensual de esta clave en la carpeta DiaPromedio/Mensuales.")
