@@ -80,6 +80,8 @@ ACTIVIDADES_POR_SECTOR = {
         "Fabricación de productos metálicos para uso estructural",
         "Fabricación de productos primarios de metales preciosos y otros metales no ferrosos",
         "Forja, prensado, estampado y laminado de metales; pulvimetalurgia",
+        "Fundición de hierro y acero",
+        "Fundición de metales no ferrosos",
         "Industrias básicas de hierro y acero",
     ],
     "Otros": [
